@@ -59,7 +59,7 @@ public class Work extends Service {
 
   void run(Pattern progress, String... cmd) throws Exception {
     cmd[0]=getApplicationInfo().nativeLibraryDir+"/"+cmd[0];
-    Process p=new ProcessBuilder(cmd).redirectErrorStream(true).start();
+    java.lang.Process p=new ProcessBuilder(cmd).redirectErrorStream(true).start();
     try (BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))) {
       String s; while ((s=r.readLine())!=null) if (progress!=null) { Matcher x=progress.matcher(s); if (x.find()) { int v=Integer.parseInt(x.group(1)); step("جارٍ التفريغ "+v+"%",v); } }
     }
