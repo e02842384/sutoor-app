@@ -1,0 +1,44 @@
+name: apk
+on: {push: {branches: [main]}}
+permissions: {contents: write}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - name: native
+        run: |
+          set -o pipefail
+          (
+          set -e
+          sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg qemu-user-static >/dev/null
+          N=$ANDROID_NDK_LATEST_HOME; T=$N/toolchains/llvm/prebuilt/linux-x86_64/bin
+          L=$PWD/app/src/main/jniLibs/arm64-v8a; mkdir -p $L
+          git clone -q --depth 1 -b v1.7.6 https://github.com/ggml-org/whisper.cpp /tmp/w
+          cmake -S /tmp/w -B /tmp/wb -DCMAKE_TOOLCHAIN_FILE=$N/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DCMAKE_C_FLAGS=-march=armv8.2-a+fp16+dotprod -DCMAKE_CXX_FLAGS=-march=armv8.2-a+fp16+dotprod -DCMAKE_EXE_LINKER_FLAGS="-static -Wl,-z,max-page-size=16384" >/dev/null
+          cmake --build /tmp/wb --target whisper-cli -j4 >/dev/null
+          cp /tmp/wb/bin/whisper-cli $L/libwhisper.so; $T/llvm-strip $L/libwhisper.so
+          git clone -q --depth 1 -b n7.1 https://github.com/FFmpeg/FFmpeg /tmp/f
+          (cd /tmp/f && ./configure --target-os=android --arch=aarch64 --enable-cross-compile --cc=$T/aarch64-linux-android26-clang --ar=$T/llvm-ar --nm=$T/llvm-nm --ranlib=$T/llvm-ranlib --strip=$T/llvm-strip --disable-doc --disable-ffplay --disable-ffprobe --disable-network --disable-avdevice --disable-encoders --enable-encoder=pcm_s16le --disable-muxers --enable-muxer=wav --extra-ldflags="-static -Wl,-z,max-page-size=16384" >/dev/null && make -j4 ffmpeg >/dev/null 2>&1)
+          cp /tmp/f/ffmpeg $L/libffmpeg.so; $T/llvm-strip $L/libffmpeg.so
+          # run the exact phone binaries under arm64 emulation
+          curl -sfL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin -o /tmp/t.bin
+          ffmpeg -loglevel error -i /tmp/w/samples/jfk.wav /tmp/j.mp4
+          qemu-aarch64-static -cpu max $L/libffmpeg.so -loglevel error -y -i /tmp/j.mp4 -vn -ar 16000 -ac 1 -c:a pcm_s16le /tmp/a.wav
+          qemu-aarch64-static -cpu max $L/libwhisper.so -m /tmp/t.bin -f /tmp/a.wav -l auto -t 4 -otxt -osrt -of /tmp/res -pp 2>&1 | grep -E 'progress|-->' | tail -5
+          echo RESULT; cat /tmp/res.srt
+          ) 2>&1 | tee test.txt
+      - uses: actions/cache@v4
+        with: {path: ~/.android/debug.keystore, key: signing-v1}
+      - name: apk
+        run: gradle -v >/dev/null 2>&1; echo
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - run: set -o pipefail; gradle assembleDebug 2>&1 | tee -a test.txt && cp app/build/outputs/apk/debug/app-debug.apk sutoor.apk
+      - run: gh release create v1.${{ github.run_number }} sutoor.apk -t "Sutoor 1.${{ github.run_number }}" -n "Offline transcription (TXT / SRT)"
+        env: {GH_TOKEN: '${{ github.token }}'}
+      - if: always()
+        run: |
+          git config user.name ci; git config user.email ci@x; cp test.txt /tmp/t.txt; git checkout -qf --orphan out; git rm -rqf --cached .; cp /tmp/t.txt probe.txt; git add probe.txt; git commit -qm out; git push -qf origin out
