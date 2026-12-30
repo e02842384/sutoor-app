@@ -13,7 +13,7 @@ jobs:
           set -o pipefail
           (
           set -e
-          sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg qemu-user-static >/dev/null
+          sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg qemu-user >/dev/null
           N=$ANDROID_NDK_LATEST_HOME; T=$N/toolchains/llvm/prebuilt/linux-x86_64/bin
           L=$PWD/app/src/main/jniLibs/arm64-v8a; mkdir -p $L
           git clone -q --depth 1 -b v1.7.6 https://github.com/ggml-org/whisper.cpp /tmp/w
@@ -26,14 +26,12 @@ jobs:
           # run the exact phone binaries under arm64 emulation
           curl -sfL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin -o /tmp/t.bin
           ffmpeg -loglevel error -i /tmp/w/samples/jfk.wav /tmp/j.mp4
-          qemu-aarch64-static -cpu max $L/libffmpeg.so -loglevel error -y -i /tmp/j.mp4 -vn -ar 16000 -ac 1 -c:a pcm_s16le /tmp/a.wav
-          qemu-aarch64-static -cpu max $L/libwhisper.so -m /tmp/t.bin -f /tmp/a.wav -l auto -t 4 -otxt -osrt -of /tmp/res -pp 2>&1 | grep -E 'progress|-->' | tail -5
+          qemu-aarch64 -cpu max $L/libffmpeg.so -loglevel error -y -i /tmp/j.mp4 -vn -ar 16000 -ac 1 -c:a pcm_s16le /tmp/a.wav
+          qemu-aarch64 -cpu max $L/libwhisper.so -m /tmp/t.bin -f /tmp/a.wav -l auto -t 4 -otxt -osrt -of /tmp/res -pp 2>&1 | grep -E 'progress|-->' | tail -5
           echo RESULT; cat /tmp/res.srt
           ) 2>&1 | tee test.txt
       - uses: actions/cache@v4
         with: {path: ~/.android/debug.keystore, key: signing-v1}
-      - name: apk
-        run: gradle -v >/dev/null 2>&1; echo
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.7'}
       - run: set -o pipefail; gradle assembleDebug 2>&1 | tee -a test.txt && cp app/build/outputs/apk/debug/app-debug.apk sutoor.apk
